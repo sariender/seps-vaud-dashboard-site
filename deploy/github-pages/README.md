@@ -1,7 +1,7 @@
 # GitHub Pages
 
 - Public website: https://sariender.github.io/seps-vaud-dashboard-site/. The original project repository stays private.
-- The website is live. GitHub Actions fetches weather, model temperatures and water-point status at minutes 23 and 53 of each hour (UTC), on pushes to `main`, or through **Actions → Dashboard → Run workflow**.
+- The website is live. GitHub Actions fetches weather, model temperatures and water-point status at minutes 7 and 37 of each hour (UTC), on pushes to `main`, or through **Actions → Dashboard → Run workflow**.
 - Two attempts per hour reduce gaps when GitHub delays or misses one run. Scheduling remains best-effort; source timestamps and the 61-minute-20-second expiry remain unchanged.
 - Build current data with `python scripts/build_pages.py --output _site`. Only the reviewed website assets and API snapshots are published; data updates create no commits.
 - The browser reads published data each minute. The clock updates every second; categories rotate every 15 seconds and support manual selection.

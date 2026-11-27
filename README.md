@@ -2,7 +2,7 @@
 
 Portrait dashboard for Lausanne and Ouchy, designed for a 57 × 96.5 cm screen.
 
-- **Current mode: live.** GitHub fetches and publishes data twice per hour, at minutes 23 and 53 (UTC), subject to GitHub's scheduling delays.
+- **Current mode: live.** GitHub fetches and publishes data twice per hour, at minutes 7 and 37 (UTC), subject to GitHub's scheduling delays.
 - The clock runs normally and categories rotate every 15 seconds. The previous [frozen capture](data/dashboard-frozen.json) is kept for reference.
 
 ## Header
@@ -47,7 +47,7 @@ Portrait dashboard for Lausanne and Ouchy, designed for a 57 × 96.5 cm screen.
 
 ## Live update rules
 
-- GitHub Pages: GitHub Actions fetches and publishes data at minutes 23 and 53 of each hour. The browser reads these every minute; updates create no Git commits.
+- GitHub Pages: GitHub Actions fetches and publishes data at minutes 7 and 37 of each hour. The browser reads these every minute; updates create no Git commits.
 - Local Python server: fetch at startup, then hourly. Browser checks cached data every minute.
 - Expire live data after **61 minutes 20 seconds** without a successful refresh. Hide affected values, advice and layers; keep the base map.
 - Failed updates retain original timestamps. Failed startup configuration retries each minute; saved preview values never substitute for live data.
