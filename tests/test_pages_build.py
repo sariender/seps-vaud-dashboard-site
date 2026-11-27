@@ -121,6 +121,8 @@ class PagesBuildTests(unittest.TestCase):
             pages.build(self.output, web_root=self.web)
         first = (self.output / "index.html").read_text()
         self.assertIn('data-model-backup="true"', first)
+        self.assertIn('data-weather-backup="true"', first)
+        self.assertIn('data-water-backup="true"', first)
         self.assertIn('src="app.js?v=live-', first)
         self.assertIn('href="styles.css?v=live-', first)
         with patch.object(pages, "collect_snapshots", return_value=snapshots):
@@ -133,6 +135,8 @@ class PagesBuildTests(unittest.TestCase):
         pages.build(self.output, web_root=self.web, offline=True)
         offline = (self.output / "index.html").read_text()
         self.assertNotIn('data-model-backup=', offline)
+        self.assertNotIn('data-weather-backup=', offline)
+        self.assertNotIn('data-water-backup=', offline)
         self.assertNotIn('?v=live-', offline)
 
     def test_export_preserves_source_times_and_deadlines_without_extending_them(self):

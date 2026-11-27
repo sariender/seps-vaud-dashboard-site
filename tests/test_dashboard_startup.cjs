@@ -11,7 +11,7 @@ const dataSource = fs.readFileSync(path.join(__dirname, "../web/dashboard-data.j
 const savedPreview = JSON.parse(fs.readFileSync(path.join(__dirname, "../web/design-snapshot.json"), "utf8"));
 const response = data => ({ ok: true, json: async () => data });
 
-async function startDashboard(respond, { baseURI = "https://dashboard.test/", delivery, frozenAt, now = Date.now() } = {}) {
+async function startDashboard(respond, { baseURI = "https://dashboard.test/", delivery, frozenAt, weatherBackup, backup, now = Date.now() } = {}) {
   const elements = new Map();
   const requests = [];
   const timeouts = [];
@@ -29,8 +29,8 @@ async function startDashboard(respond, { baseURI = "https://dashboard.test/", de
   };
   const context = {
     document: { getElementById: element, addEventListener: (...args) => listeners.push(args), hidden: false,
-      baseURI, documentElement: { dataset: { delivery, frozenAt } } },
-    window: { addEventListener: (...args) => listeners.push(args) },
+      baseURI, documentElement: { dataset: { delivery, frozenAt, weatherBackup } } },
+    window: { addEventListener: (...args) => listeners.push(args), WeatherBackup: backup ? { fetch: backup } : undefined },
     URL,
     Date: class extends Date { static now() { return clock.now; } },
     DialGauge: class { setValue(value) { gaugeValues.push(value); } },
@@ -47,7 +47,7 @@ async function startDashboard(respond, { baseURI = "https://dashboard.test/", de
   vm.runInContext(dataSource, sandbox, { filename: "dashboard-data.js" });
   await vm.runInContext(appSource, sandbox, { filename: "app.js" });
   await new Promise(setImmediate);
-  return { element, requests, timeouts, intervals, listeners, gaugeValues, advance: ms => { clock.now += ms; } };
+  return { element, requests, timeouts, intervals, listeners, gaugeValues, refresh: () => context.fetchWeather(), advance: ms => { clock.now += ms; } };
 }
 
 test("failed or malformed configuration never loads saved observations", async t => {
@@ -179,4 +179,67 @@ test("a Pages project uses snapshot endpoints but still rejects expired weather"
   assert.equal(page.element("temperature-value").textContent, "—");
   assert.deepEqual(page.gaugeValues, [null]);
   assert.equal(page.element("recommendation").textContent, "Current activity guidance needs a fresh observation.");
+});
+
+function currentWeather(now) {
+  return { mode: 'live', status: 'live', risk: { id: 'low' },
+    fetched_at: new Date(now).toISOString(), valid_until: new Date(now + 3_680_000).toISOString(),
+    expires_at: new Date(now + 7_280_000).toISOString(),
+    observation: { observed_at: new Date(now - 600_000).toISOString(), wbgt_c: 6.4,
+      air_temperature_c: 8.3, relative_humidity_percent: 80, wind_speed_m_s: 2 } };
+}
+
+test('live Pages weather recovers expired, unavailable and failed snapshots using the browser backup', async () => {
+  const now = Date.now();
+  for (const bad of [
+    { status: 'unavailable' },
+    { ...currentWeather(now), valid_until: new Date(now - 1).toISOString() },
+    { ...currentWeather(now), risk: null },
+    new Error('Published snapshot unavailable'),
+  ]) {
+    let calls = 0;
+    const page = await startDashboard(url => {
+      if (url.endsWith('/config.json')) return response({ mode: 'live' });
+      if (bad instanceof Error) throw bad;
+      return response(bad);
+    }, { delivery: 'static', weatherBackup: 'true', now,
+      backup: async () => { calls++; return currentWeather(now); } });
+    assert.equal(calls, 1);
+    assert.equal(page.element('board').dataset.state, 'live');
+    assert.equal(page.element('temperature-value').textContent, '8.3');
+    assert.equal(page.gaugeValues.at(-1), 6.4);
+  }
+});
+
+test('fresh weather, local servers, offline builds and explicit disable never call browser weather providers', async () => {
+  const now = Date.now();
+  for (const options of [
+    { data: currentWeather(now) },
+    { delivery: 'dynamic' },
+    { weatherBackup: undefined },
+    { data: { status: 'disabled' } },
+  ]) {
+    let calls = 0;
+    await startDashboard(url => response(/config(?:\.json)?$/.test(url) ? { mode: 'live' }
+      : options.data || { status: 'unavailable' }),
+    { delivery: 'static', weatherBackup: 'true', now, ...options,
+      backup: async () => { calls++; return currentWeather(now); } });
+    assert.equal(calls, 0);
+  }
+});
+
+test('a failed weather backup keeps original freshness deadlines and hides expired advice', async () => {
+  const now = Date.now();let fails = false;
+  const page = await startDashboard(url => response(url.endsWith('/config.json') ? { mode: 'live' }
+    : { mode: 'live', status: 'unavailable' }),
+  { delivery: 'static', weatherBackup: 'true', now, backup: async () => {
+    if (fails) throw new Error('MeteoSwiss unavailable');
+    return currentWeather(now);
+  } });
+  fails = true;
+  page.advance(3_680_001);
+  await page.refresh();
+  assert.equal(page.element('temperature-value').textContent, '—');
+  assert.equal(page.gaugeValues.at(-1), null);
+  assert.equal(page.element('recommendation').textContent, 'Current activity guidance needs a fresh observation.');
 });

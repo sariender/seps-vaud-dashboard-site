@@ -249,15 +249,41 @@
     showScene(sceneIndex);
   }
 
+  function canUseWaterBackup() {
+    return !DashboardData.isFrozen
+      && document.documentElement.dataset.delivery === "static"
+      && document.documentElement.dataset.waterBackup === "true"
+      && typeof window.WaterBackup?.fetch === "function";
+  }
+
+  async function readWater() {
+    let payload;
+    try {
+      const response = await fetch(DashboardData.api("water-points"), { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) throw new Error("The water list is unavailable.");
+      payload = await response.json();
+    } catch (error) {
+      if (!canUseWaterBackup()) throw error;
+    }
+    const checked = Date.parse(payload?.checked_at);
+    const now = Date.now();
+    if (canUseWaterBackup() && payload?.status !== "disabled"
+        && (payload?.mode !== "live" || payload.status !== "current"
+          || !Number.isFinite(checked) || checked > now || now - checked > waterMaxAgeMs
+          || !Array.isArray(payload.points)
+          || payload.points.some(point => point.water_quality !== "Eau potable" || point.listed_status !== "Ouvert"))) {
+      return window.WaterBackup.fetch();
+    }
+    return payload;
+  }
+
   async function pollWater() {
     if (!waterUpdatesStarted || waterPolling) return;
     waterPolling = true;
     if (waterPollTimer !== null) clearTimeout(waterPollTimer);
     waterPollTimer = null;
     try {
-      const response = await fetch(DashboardData.api("water-points"), { cache: "no-store", signal: AbortSignal.timeout(15_000) });
-      if (!response.ok) throw new Error("The water list is unavailable.");
-      applyWater(await response.json());
+      applyWater(await readWater());
     } catch (error) {
       waterState.status = "delayed";
       waterState.updating = false;

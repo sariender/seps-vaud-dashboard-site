@@ -18,6 +18,7 @@ Portrait dashboard for Lausanne and Ouchy, designed for a 57 × 96.5 cm screen.
 
 - Calculate outdoor WBGT from Pully temperature, humidity, wind, solar radiation and pressure using [Liljegren et al. (2008)](https://doi.org/10.1080/15459620802310770), implemented in [`lwbgt` 1.2.1](https://github.com/zyf0717/lwbgt).
 - Settings: 10-minute averaging and 10 m wind; fixed assumptions `urban=1` and `vertical_temperature_difference_c=1`. [Input assumptions](https://github.com/zyf0717/lwbgt#input-assumptions).
+- Browser backup: the same `lwbgt` 1.2.1 C kernel, compiled to WebAssembly with those settings. [Source, licences and build instructions](third_party/lwbgt/README.md).
 - Recalculate after each successful weather fetch. The **−6°C to 33°C** gauge range is a display choice; classify the calculated WBGT before rounding.
 - Thresholds follow the **Japan Sports Association's 2019 exercise guidance**, reproduced by [Japan's Ministry of the Environment](https://www.wbgt.env.go.jp/en/wbgt.php):
   - **Low:** WBGT < 21°C.
@@ -48,6 +49,7 @@ Portrait dashboard for Lausanne and Ouchy, designed for a 57 × 96.5 cm screen.
 ## Live update rules
 
 - GitHub Pages: GitHub Actions fetches and publishes data at minutes 7 and 37 of each hour. The browser reads these every minute; updates create no Git commits.
+- When published data is missing or expired, the open dashboard can fetch MeteoSwiss observations, Open-Meteo forecasts and Lausanne's water register directly. Successful browser fetches are cached for one hour; failed requests retry at most once a minute. Frozen and offline builds do not use these backups.
 - Local Python server: fetch at startup, then hourly. Browser checks cached data every minute.
 - Expire live data after **61 minutes 20 seconds** without a successful refresh. Hide affected values, advice and layers; keep the base map.
 - Failed updates retain original timestamps. Failed startup configuration retries each minute; saved preview values never substitute for live data.

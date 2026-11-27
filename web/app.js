@@ -61,6 +61,16 @@ function renderNumericValue(id, value) {
   $(id).textContent = Number.isFinite(value) ? value.toFixed(1) : "—";
 }
 
+function weatherIsFresh(data, now = Date.now()) {
+  const observedAt = Date.parse(data?.observation?.observed_at);
+  const checkedAt = Date.parse(data?.fetched_at);
+  const validUntil = Date.parse(data?.valid_until);
+  return data?.mode === "live" && data.status === "live"
+    && Number.isFinite(observedAt) && observedAt <= now && checkedAt <= now
+    && checkedAt >= observedAt && checkedAt - observedAt <= MAX_SOURCE_AGE_AT_CHECK_MS
+    && Number.isFinite(validUntil) && now <= validUntil;
+}
+
 function renderWeather(data) {
   const preview = displayMode === "design" && data.mode === "design";
   const snapshot = displayMode === "frozen" && DashboardData.matchesFrozen(data);
@@ -69,14 +79,8 @@ function renderWeather(data) {
   const observedAt = observation ? new Date(observation.observed_at) : null;
   const validTime = observedAt && Number.isFinite(observedAt.getTime());
   const ageMs = validTime ? now - observedAt.getTime() : Infinity;
-  const checkedAt = Date.parse(data.fetched_at);
-  const sourceAgeAtCheck = validTime ? checkedAt - observedAt.getTime() : Infinity;
-  const validUntil = Date.parse(data.valid_until);
   const expiresAt = Date.parse(data.expires_at);
-  const fresh = preview || ((!DashboardData.isFrozen || snapshot) && data.mode === "live"
-    && data.status === "live" && ageMs >= 0 && checkedAt <= now
-    && sourceAgeAtCheck >= 0 && sourceAgeAtCheck <= MAX_SOURCE_AGE_AT_CHECK_MS
-    && Number.isFinite(validUntil) && now <= validUntil);
+  const fresh = preview || ((!DashboardData.isFrozen || snapshot) && weatherIsFresh(data, now));
   const risk = fresh && Number.isFinite(observation?.wbgt_c) && riskStyles[data.risk?.id] ? data.risk : null;
   let state = preview ? "preview" : (data.status || "unavailable");
   if (state === "live" && !risk) {
@@ -134,13 +138,34 @@ function renderWeather(data) {
   renderPedestrianCount(data.pedestrian_count_last_10_min);
 }
 
+function canUseWeatherBackup() {
+  return displayMode === "live" && !DashboardData.isFrozen
+    && document.documentElement.dataset.delivery === "static"
+    && document.documentElement.dataset.weatherBackup === "true"
+    && typeof window.WeatherBackup?.fetch === "function";
+}
+
+async function readWeather() {
+  let data;
+  try {
+    const response = await fetch(DashboardData.api("weather"), { cache: "no-store", signal: AbortSignal.timeout(12_000) });
+    if (!response.ok) throw new Error(`Weather request failed: ${response.status}`);
+    data = await response.json();
+  } catch (error) {
+    if (!canUseWeatherBackup()) throw error;
+  }
+  if (canUseWeatherBackup() && data?.status !== "disabled"
+      && (!weatherIsFresh(data) || !Number.isFinite(data?.observation?.wbgt_c) || !riskStyles[data?.risk?.id])) {
+    return window.WeatherBackup.fetch();
+  }
+  return data;
+}
+
 async function fetchWeather() {
   if (!["live", "frozen"].includes(displayMode) || weatherRequestInFlight) return;
   weatherRequestInFlight = true;
   try {
-    const response = await fetch(DashboardData.api("weather"), { cache: "no-store", signal: AbortSignal.timeout(12_000) });
-    if (!response.ok) throw new Error(`Weather request failed: ${response.status}`);
-    const data = await response.json();
+    const data = await readWeather();
     lastWeather = data;
     renderWeather(data);
   } catch {

@@ -34,7 +34,8 @@ import water_service
 PUBLIC_WEB_FILES = (
     "index.html", "styles.css", "dashboard-data.js", "app.js", "gauges.js",
     "temperature-field.js", "weather-condition.js", "model-temperature-backup.js", "map-temperature.js",
-    "illustrated-map.js",
+    "illustrated-map.js", "wbgt-kernel.js", "weather-backup.js", "water-backup.js",
+    "assets/lwbgt-license.txt",
     "assets/font-license-jetbrains-mono.txt",
     "assets/font-license-sofia-sans-extra-condensed.txt",
     "assets/fonts/jetbrains-mono-latin.woff2",
@@ -431,7 +432,7 @@ def _read_assets(web_root: Path, *, frozen_at: str | None = None, model_backup: 
         marker += f' data-frozen-at="{frozen_at}"'
         html = _version_frozen_assets(html, frozen_at)
     elif model_backup:
-        marker += ' data-model-backup="true"'
+        marker += ' data-model-backup="true" data-weather-backup="true" data-water-backup="true"'
         digest = hashlib.sha256()
         for name in PUBLIC_WEB_FILES:
             if name.endswith((".js", ".css")):

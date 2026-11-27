@@ -37,7 +37,7 @@ class Element {
   getBoundingClientRect() { return { width: 0, height: 0 }; }
 }
 
-async function start({ config, water, delivery = "static", now = Date.now(), frozenAt }) {
+async function start({ config, water, delivery = "static", now = Date.now(), frozenAt, waterBackup, backup }) {
   const elements = new Map();
   const requests = [];
   const timeouts = [];
@@ -47,7 +47,7 @@ async function start({ config, water, delivery = "static", now = Date.now(), fro
   const clock = { now };
   const baseURI = "https://sariender.github.io/seps-vaud-dashboard-site/";
   const document = {
-    baseURI, documentElement: { dataset: { delivery, frozenAt } }, hidden: false,
+    baseURI, documentElement: { dataset: { delivery, frozenAt, waterBackup } }, hidden: false,
     addEventListener: (name, callback) => documentListeners.set(name, callback),
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, new Element());
@@ -57,7 +57,7 @@ async function start({ config, water, delivery = "static", now = Date.now(), fro
     createElementNS: () => new Element(),
   };
   const context = vm.createContext({
-    document, window: { addEventListener: (name, callback) => windowListeners.set(name, callback) }, URL,
+    document, window: { addEventListener: (name, callback) => windowListeners.set(name, callback), WaterBackup: backup ? { fetch: backup } : undefined }, URL,
     Date: class extends Date { static now() { return clock.now; } },
     Image: class { set src(value) { this.onload(); } },
     ResizeObserver: class { observe() {} },
@@ -221,4 +221,46 @@ test("water expiry preserves another selected category and explicit design snaps
   assert.equal(preview.state().water.mode, "snapshot");
   assert.equal(preview.state().pointCount, saved.scenes[0].points.length);
   assert.ok(!preview.requests.some(url => /\/water-points/.test(url)));
+});
+
+test('live Pages water recovers expired or failed snapshots without changing the selected category', async () => {
+  const now = Date.now();
+  const fresh = { mode: 'live', status: 'current', checked_at: new Date(now).toISOString(),
+    points: [saved.scenes[0].points[0]], max_age_seconds: 3680 };
+  for (const water of [
+    { mode: 'live', status: 'unavailable', checked_at: null, points: [] },
+    { ...fresh, checked_at: new Date(now - 7_200_000).toISOString() },
+    () => { throw new Error('Published water unavailable'); },
+  ]) {
+    let calls = 0;
+    const page = await start({ config: { mode: 'live', water_updates: 'live' }, water, now,
+      waterBackup: 'true', backup: async () => { calls++; return fresh; } });
+    assert.equal(calls, 1);
+    assert.equal(page.state().pointCount, 1);
+    assert.equal(page.state().water.status, 'current');
+    page.select('interieurs');
+    page.focus();await new Promise(setImmediate);
+    assert.equal(page.state().sceneId, 'interieurs');
+    assert.equal(page.state().water.checked_at, fresh.checked_at);
+  }
+});
+
+test('fresh water, local servers, offline and frozen modes never call the water backup', async () => {
+  const now = Date.now();const frozenAt = new Date(now).toISOString();
+  const fresh = { mode: 'live', status: 'current', checked_at: frozenAt,
+    points: [saved.scenes[0].points[0]], max_age_seconds: 3680 };
+  for (const options of [
+    { water: fresh },
+    { delivery: 'dynamic' },
+    { waterBackup: undefined },
+    { water: { status: 'disabled' } },
+    { frozenAt, config: { mode: 'frozen', frozen_at: frozenAt, water_updates: 'frozen', heat_updates: 'frozen' },
+      water: { ...fresh, frozen_at: frozenAt } },
+  ]) {
+    let calls = 0;
+    await start({ config: { mode: 'live', water_updates: 'live' }, now,
+      water: { mode: 'live', status: 'unavailable', checked_at: null, points: [] }, waterBackup: 'true',
+      ...options, backup: async () => { calls++; return fresh; } });
+    assert.equal(calls, 0);
+  }
 });

@@ -30,6 +30,14 @@ CORE_FILES = (
     "tests/test_dashboard_data.cjs", "tests/test_water_startup.cjs",
     "tests/test_frozen_map.cjs",
     "tests/test_model_temperature_backup.cjs",
+    "tests/test_weather_backup.cjs", "tests/test_water_backup.cjs", "tests/test_wbgt_kernel.cjs",
+    "scripts/build_wbgt_browser.py",
+    "third_party/lwbgt/src/wbgt.c", "third_party/lwbgt/src/lwbgt_ffi.c",
+    "third_party/lwbgt/include/lwbgt.h", "third_party/lwbgt/LICENSE", "third_party/lwbgt/NOTICE",
+    "third_party/lwbgt/src/LicenseRef-UChicago-Argonne-WBGT-1.1.txt",
+    "third_party/lwbgt/EMSCRIPTEN-LICENSE.txt", "third_party/lwbgt/dashboard-wrapper.c",
+    "third_party/lwbgt/MUSL-COPYRIGHT.txt", "third_party/lwbgt/COMPILER-RT-LICENSE.txt",
+    "third_party/lwbgt/browser-adapter.js", "third_party/lwbgt/README.md",
     # This saved public weather fixture supports explicit local design mode
     # and existing regression tests. build_pages excludes it from the website.
     "web/design-snapshot.json",
