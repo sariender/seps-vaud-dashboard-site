@@ -11,10 +11,15 @@
   let waterMaxAgeMs = (3600 + 80) * 1000;
   const ASSET_ROOT = "assets/maps/";
   const ORDER = ["points_eau", "exterieurs", "exterieurs_jeux", "swimming", "interieurs"];
+  const AUDIENCES = {
+    exterieurs_jeux: { emoji: "🧒", label: "Children" },
+    interieurs: { emoji: "🧓", label: "Older adults" },
+  };
   const svg = document.getElementById("illustrated-map");
   const frame = document.getElementById("illustrated-map-frame");
   const status = document.getElementById("illustrated-map-status");
   const heading = document.getElementById("illustrated-scene-title");
+  const headingAudience = document.getElementById("illustrated-scene-audience");
   const headingIcons = document.getElementById("illustrated-scene-icon");
   const controls = document.getElementById("map-scene-buttons");
   let manifest = null;
@@ -399,6 +404,10 @@
     sceneIndex = index;
     heading.textContent = scene.title;
     heading.style.setProperty("--scene-color", scene.color);
+    const audience = AUDIENCES[scene.id];
+    headingAudience.textContent = audience?.emoji || "";
+    headingAudience.setAttribute("aria-label", audience?.label || "");
+    headingAudience.hidden = !audience;
     updateMapCredit();
     frame.dataset.scene = scene.id;
     svg.setAttribute("aria-label", `${scene.title} · Lausanne and Ouchy`);

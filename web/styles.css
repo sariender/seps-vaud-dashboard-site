@@ -99,6 +99,7 @@ h1 span { color: var(--muted); font-weight: 500; }
 .illustrated-heading-icons { display: flex; align-items: center; justify-content: center; width: 4.1cqw; height: 4.1cqw; flex: none; }
 .illustrated-heading-icons img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .map-scene-title { min-width: 0; font-family: "Sofia Sans Extra Condensed", Impact, sans-serif; text-transform: uppercase; font-size: 3.3cqw; font-weight: 800; line-height: 1.05; letter-spacing: .015em; color: var(--ink); overflow-wrap: normal; }
+.map-scene-audience { flex: none; white-space: nowrap; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: max(16px,2.8cqw); line-height: 1; }
 .map-scene-buttons { display: flex; align-items: center; gap: max(4px,.5cqw); }
 .map-scene-button { width: max(32px,4.1cqw); height: max(32px,4.1cqw); padding: .3cqw; display: grid; place-items: center; flex: none; border: 1px solid transparent; border-radius: 50%; background: transparent; cursor: pointer; opacity: .62; transition: opacity .2s, background-color .2s, border-color .2s; }
 .map-scene-button img { display: block; width: 100%; height: 100%; object-fit: contain; }
