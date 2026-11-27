@@ -106,13 +106,13 @@ h1 span { color: var(--muted); font-weight: 500; }
 @media (hover:hover) and (pointer:fine) { .map-scene-button:hover { opacity: 1; background: #ffffff80; } }
 .illustrated-map-frame { position: relative; flex: 1; min-height: 0; width: 98cqw; margin-inline: -3.4cqw; overflow: hidden; background: #c8e8bc; }
 #illustrated-map { display: block; width: 100%; height: 100%; }
-.map-temperature-legend { --key-label-width: 2.2ch; position: absolute; left: 82%; top: 60%; width: max-content; max-width: calc(100% - 12px); padding: 0 max(6px,.8cqw) 0 0; background: transparent; color: var(--ink); font-size: max(11px,1cqw); font-weight: 500; line-height: 1.2; pointer-events: none; }
+.map-temperature-legend { --key-label-width: 2.2ch; position: absolute; left: 82%; top: 60%; width: max-content; max-width: calc(100% - 12px); padding: 0 max(6px,.8cqw) 0 0; background: transparent; color: var(--ink); font-size: max(14px,1.3cqw); font-weight: 500; line-height: 1.2; pointer-events: none; }
 .map-temperature-thermometer { position: relative; width: max(34px,min(4.8cqw,58px),calc(var(--key-label-width) * 1.84 + 8px)); aspect-ratio: 44 / 208; }
 .map-temperature-heading { position: absolute; top: 9.615385%; left: 0; right: 0; margin: 0; transform: translateY(-50%); font-size: max(9px,.9cqw); text-align: center; }
 .map-temperature-credit { display: none; }
 .map-temperature-gradient { display: block; width: 100%; height: 100%; overflow: visible; }
 .map-temperature-outline { stroke: #36524499; stroke-width: 1px; vector-effect: non-scaling-stroke; }
-.map-temperature-ticks { position: absolute; top: 20.192308%; height: 56.730769%; left: 0; right: 0; font-variant-numeric: tabular-nums; }
+.map-temperature-ticks { position: absolute; top: 20.192308%; height: 56.730769%; left: 0; right: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .map-temperature-ticks span { position: absolute; left: 0; right: 0; text-align: center; transform: translateY(-50%); }
 .map-temperature-heading, .map-temperature-ticks { text-shadow: 0 1px 1px #f7f8f266; }
 .map-temperature-source { position: absolute; right: 1.2cqw; bottom: .6cqw; margin: 0; color: #3b4d40; font-size: max(8px,.8cqw); line-height: 1.3; }
@@ -128,6 +128,9 @@ h1 span { color: var(--muted); font-weight: 500; }
   .map-scene-title { font-size: max(12px,3.3cqw); }
   .map-scene-buttons { display: grid; grid-template-columns: repeat(5,auto); gap: 2px; }
   .map-scene-button { width: max(24px,4.1cqw); height: max(24px,4.1cqw); }
+}
+@container (max-width: 420px) {
+  .map-temperature-legend { font-size: 12px; }
 }
 @container (max-width: 360px) {
   .map-scene-title { font-size: 3.5cqw; }
