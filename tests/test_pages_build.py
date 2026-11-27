@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import copy
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 import hashlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 
 from scripts import build_pages as pages
 
@@ -94,6 +96,7 @@ class PagesBuildTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertEqual(report["files"], len(expected))
         self.assertIn('data-delivery="static"', (self.output / "index.html").read_text())
+        self.assertNotIn('data-model-backup=', (self.output / "index.html").read_text())
         self.assertNotIn('data-delivery="static"', (self.web / "index.html").read_text())
         self.assertEqual(self.api("config")["mode"], "live")
         self.assertEqual(self.api("config")["water_max_age_seconds"], 3680)
@@ -109,6 +112,28 @@ class PagesBuildTests(unittest.TestCase):
         self.assertEqual(manifest["scenes"][1]["points"], [{"id": "pool"}])
         self.assertEqual(manifest["reference_scenes"][0]["points"], [{"id": "framing-anchor"}])
         self.assertEqual(manifest["water_source"]["captured_at"], "2026-11-16T12:00:00Z")
+
+    def test_live_browser_backup_and_asset_versions_do_not_enable_offline_fetches(self):
+        (self.web / "index.html").write_text(
+            '<html lang="en"><link href="styles.css"><script src="app.js"></script></html>')
+        snapshots = pages.collect_snapshots(self.web, offline=True)
+        with patch.object(pages, "collect_snapshots", return_value=snapshots):
+            pages.build(self.output, web_root=self.web)
+        first = (self.output / "index.html").read_text()
+        self.assertIn('data-model-backup="true"', first)
+        self.assertIn('src="app.js?v=live-', first)
+        self.assertIn('href="styles.css?v=live-', first)
+        with patch.object(pages, "collect_snapshots", return_value=snapshots):
+            pages.build(self.output, web_root=self.web)
+        self.assertEqual((self.output / "index.html").read_text(), first)
+        (self.web / "app.js").write_text("updated script")
+        with patch.object(pages, "collect_snapshots", return_value=snapshots):
+            pages.build(self.output, web_root=self.web)
+        self.assertNotEqual((self.output / "index.html").read_text(), first)
+        pages.build(self.output, web_root=self.web, offline=True)
+        offline = (self.output / "index.html").read_text()
+        self.assertNotIn('data-model-backup=', offline)
+        self.assertNotIn('?v=live-', offline)
 
     def test_export_preserves_source_times_and_deadlines_without_extending_them(self):
         snapshots = pages.collect_snapshots(self.web, offline=True)
@@ -153,6 +178,143 @@ class PagesBuildTests(unittest.TestCase):
         cache = constructor.call_args.kwargs["cache_path"]
         self.assertNotIn(".cache", cache.parts)
         self.assertFalse(cache.parent.exists())
+
+    def test_model_timeout_retry_recovers_with_original_success_time_and_clears_failure(self):
+        fetched = datetime(2026, 11, 27, 13, 24, 10, tzinfo=timezone.utc)
+        locations = [{"longitude": 6.61 + offset * 0.01, "latitude": 46.51} for offset in range(3)]
+        response = [{
+            **location, "utc_offset_seconds": 0,
+            "hourly_units": {"temperature_2m": "°C", "time": "unixtime"},
+            "hourly": {"time": [int(fetched.replace(minute=0, second=0).timestamp())],
+                       "temperature_2m": [12 + offset], "weather_code": [3], "is_day": [1]},
+        } for offset, location in enumerate(locations)]
+        fetch = Mock(side_effect=[URLError(TimeoutError("provider-private-message")), response])
+        with patch.object(pages.heat_service, "sampling_points", return_value=locations):
+            store = pages.heat_service.HeatStore(self.web / "alignment.json", fetcher=fetch)
+        def waiting(seconds):
+            failed = store.snapshot(now=fetched)
+            self.assertEqual(failed["status"], "unavailable")
+            self.assertIsNone(failed["fetched_at"])
+        sleep = Mock(side_effect=waiting)
+        with patch.object(pages.heat_service, "HeatStore", return_value=store), \
+             patch.object(pages.heat_service, "datetime", wraps=datetime) as clock, \
+             self.assertLogs(level="WARNING") as logs:
+            clock.now.return_value = fetched
+            payload = pages._heat_snapshot(self.web, sleep=sleep)
+        self.assertEqual(fetch.call_count, 2)
+        sleep.assert_called_once_with(1)
+        self.assertEqual(payload["status"], "live")
+        self.assertIsNone(payload["message"])
+        self.assertEqual(payload["fetched_at"], "2026-11-27T13:24:10Z")
+        self.assertEqual(payload["valid_at"], "2026-11-27T13:00:00Z")
+        self.assertEqual(payload["valid_until"], "2026-11-27T14:25:30Z")
+        self.assertEqual(len(payload["points"]), 3)
+        self.assertIn("URLError reason=TimeoutError", " ".join(logs.output))
+        self.assertNotIn("provider-private-message", " ".join(logs.output))
+
+    def test_transient_http_and_connection_errors_retry_without_logging_provider_details(self):
+        errors = [HTTPError("https://private.invalid/?token=secret", status, "private reason", {}, None)
+                  for status in (429, 500, 502, 503, 504)]
+        errors += [URLError("private reason"), TimeoutError("private reason"), ConnectionError("private reason")]
+        for error in errors:
+            with self.subTest(error=type(error).__name__, status=getattr(error, "code", None)):
+                store, sleep = Mock(), Mock()
+                store.refresh.side_effect = [error, None]
+                source = self.live_snapshots()["map-temperature"]
+                store.snapshot.return_value = source
+                with patch.object(pages.heat_service, "HeatStore", return_value=store), \
+                     self.assertLogs(level="WARNING") as logs:
+                    payload = pages._heat_snapshot(self.web, sleep=sleep)
+                self.assertEqual(store.refresh.call_count, 2)
+                sleep.assert_called_once_with(1)
+                self.assertEqual(payload, source)
+                messages = " ".join(logs.output)
+                self.assertNotIn("private", messages)
+                self.assertNotIn("secret", messages)
+                if isinstance(error, HTTPError):
+                    self.assertIn(f"HTTP {error.code}", messages)
+
+    def test_exhausted_model_retries_never_publish_a_saved_snapshot_or_new_timestamps(self):
+        store, sleep = Mock(), Mock()
+        store.refresh.side_effect = URLError(TimeoutError("private"))
+        store.snapshot.return_value = self.live_snapshots()["map-temperature"]
+        with patch.object(pages.heat_service, "HeatStore", return_value=store), self.assertLogs(level="WARNING"):
+            payload = pages._heat_snapshot(self.web, sleep=sleep)
+        self.assertEqual(store.refresh.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 3])
+        store.snapshot.assert_not_called()
+        self.assertEqual(payload["status"], "unavailable")
+        self.assertEqual(payload["points"], [])
+        self.assertIsNone(payload["conditions"])
+        for key in ("fetched_at", "valid_at", "valid_until"):
+            self.assertIsNone(payload[key])
+
+    def test_permanent_http_validation_and_other_errors_are_not_retried(self):
+        errors = [HTTPError("https://private.invalid", status, "private", {}, None)
+                  for status in (400, 401, 403, 404, 501)]
+        errors += [ValueError("invalid model response"), OSError("non-transient error")]
+        for error in errors:
+            with self.subTest(error=type(error).__name__, status=getattr(error, "code", None)):
+                store, sleep = Mock(), Mock()
+                store.refresh.side_effect = error
+                with patch.object(pages.heat_service, "HeatStore", return_value=store), self.assertLogs(level="WARNING"):
+                    payload = pages._heat_snapshot(self.web, sleep=sleep)
+                store.refresh.assert_called_once()
+                store.snapshot.assert_not_called()
+                sleep.assert_not_called()
+                self.assertEqual(payload["status"], "unavailable")
+
+    def test_model_retry_after_seconds_are_honored_without_shortening_backoff(self):
+        store, sleep = Mock(), Mock()
+        store.refresh.side_effect = [
+            HTTPError("https://private.invalid", 429, "private", {"Retry-After": "60"}, None),
+            HTTPError("https://private.invalid", 503, "private", {"Retry-After": "0"}, None), None,
+        ]
+        store.snapshot.return_value = self.live_snapshots()["map-temperature"]
+        with patch.object(pages.heat_service, "HeatStore", return_value=store), self.assertLogs(level="WARNING"):
+            payload = pages._heat_snapshot(self.web, sleep=sleep)
+        self.assertEqual(store.refresh.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [60, 3])
+        self.assertEqual(payload, store.snapshot.return_value)
+
+    def test_model_retry_after_http_date_uses_utc_clock(self):
+        now = datetime(2026, 11, 27, 13, 24, 10, tzinfo=timezone.utc)
+        for offset, expected in ((20, 20), (-20, 1)):
+            with self.subTest(offset=offset):
+                store, sleep = Mock(), Mock()
+                header = format_datetime(now + timedelta(seconds=offset), usegmt=True)
+                store.refresh.side_effect = [HTTPError("https://private.invalid", 503, "private",
+                                                      {"Retry-After": header}, None), None]
+                with patch.object(pages.heat_service, "HeatStore", return_value=store), \
+                     patch.object(pages, "_utc_now", return_value=now), self.assertLogs(level="WARNING"):
+                    pages._heat_snapshot(self.web, sleep=sleep)
+                self.assertEqual(store.refresh.call_count, 2)
+                sleep.assert_called_once_with(expected)
+
+    def test_long_retry_after_defers_to_later_build_instead_of_retrying_early(self):
+        now = datetime(2026, 11, 27, 13, 24, 10, tzinfo=timezone.utc)
+        for header in ("61", "9" * 5000, format_datetime(now + timedelta(seconds=61), usegmt=True)):
+            with self.subTest(header=header):
+                store, sleep = Mock(), Mock()
+                store.refresh.side_effect = HTTPError("https://private.invalid", 429, "private",
+                                                     {"Retry-After": header}, None)
+                with patch.object(pages.heat_service, "HeatStore", return_value=store), \
+                     patch.object(pages, "_utc_now", return_value=now), self.assertLogs(level="WARNING") as logs:
+                    payload = pages._heat_snapshot(self.web, sleep=sleep)
+                store.refresh.assert_called_once()
+                sleep.assert_not_called()
+                self.assertEqual(payload["status"], "unavailable")
+                self.assertIn("Retry-After exceeds 60s", " ".join(logs.output))
+
+    def test_invalid_retry_after_uses_bounded_backoff(self):
+        for header in ("invalid", "-5", "NaN"):
+            with self.subTest(header=header):
+                store, sleep = Mock(), Mock()
+                store.refresh.side_effect = [HTTPError("https://private.invalid", 503, "private",
+                                                      {"Retry-After": header}, None), None]
+                with patch.object(pages.heat_service, "HeatStore", return_value=store), self.assertLogs(level="WARNING"):
+                    pages._heat_snapshot(self.web, sleep=sleep)
+                sleep.assert_called_once_with(1)
 
     def test_weather_success_keeps_original_observation_and_existing_validity(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)
@@ -261,7 +423,7 @@ class PagesBuildTests(unittest.TestCase):
             report = pages.build(self.output, web_root=self.web, frozen=capture)
         for mock in (collect, weather, heat, water):
             mock.assert_not_called()
-        self.assertEqual(report["files"], 27)
+        self.assertEqual(report["files"], len(pages.PUBLIC_WEB_FILES) + len(pages.API_NAMES) + 1)
         self.assertEqual(report["frozen_at"], snapshot["frozen_at"])
         self.assertEqual(hashlib.sha256(capture.read_bytes()).hexdigest(), source_hash)
         expected = set(pages.PUBLIC_WEB_FILES) | {f"api/{name}.json" for name in pages.API_NAMES} | {".nojekyll"}

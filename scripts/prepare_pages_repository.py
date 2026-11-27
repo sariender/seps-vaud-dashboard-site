@@ -29,6 +29,7 @@ CORE_FILES = (
     "tests/test_weather_condition.cjs", "tests/test_dashboard_startup.cjs",
     "tests/test_dashboard_data.cjs", "tests/test_water_startup.cjs",
     "tests/test_frozen_map.cjs",
+    "tests/test_model_temperature_backup.cjs",
     # This saved public weather fixture supports explicit local design mode
     # and existing regression tests. build_pages excludes it from the website.
     "web/design-snapshot.json",

@@ -229,6 +229,28 @@
     }
   }
 
+  function canUseModelBackup() {
+    return !DashboardData.isFrozen && document.documentElement?.dataset.delivery === "static"
+      && document.documentElement.dataset.modelBackup === "true"
+      && typeof window.ModelTemperatureBackup?.fetch === "function";
+  }
+
+  async function readTemperature() {
+    let payload;
+    try { payload = await read(DashboardData.api("map-temperature")); }
+    catch (error) {
+      if (!canUseModelBackup()) throw error;
+      return window.ModelTemperatureBackup.fetch();
+    }
+    if (canUseModelBackup() && payload?.status !== "disabled") {
+      let current = false;
+      try { current = payload?.mode === "live" && payload.status === "live" && isCurrent(validate(payload)); }
+      catch { /* The published source may be unavailable or malformed. */ }
+      if (!current) return window.ModelTemperatureBackup.fetch();
+    }
+    return payload;
+  }
+
   async function poll() {
     if (polling) return;
     polling = true;
@@ -239,7 +261,7 @@
         const config = await read(DashboardData.api("config"));
         if (!DashboardData.acceptConfig(config)) throw new Error("The frozen map configuration is invalid.");
       }
-      const payload = await read(DashboardData.api("map-temperature"));
+      const payload = await readTemperature();
       responseReceived = true;
       window.WeatherCondition?.apply(payload);
       if (payload.status === "disabled") {

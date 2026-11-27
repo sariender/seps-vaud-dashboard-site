@@ -9,6 +9,8 @@ import argparse
 import copy
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+import hashlib
 import json
 import logging
 import math
@@ -16,6 +18,8 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +33,7 @@ import water_service
 
 PUBLIC_WEB_FILES = (
     "index.html", "styles.css", "dashboard-data.js", "app.js", "gauges.js",
-    "temperature-field.js", "weather-condition.js", "map-temperature.js",
+    "temperature-field.js", "weather-condition.js", "model-temperature-backup.js", "map-temperature.js",
     "illustrated-map.js",
     "assets/font-license-jetbrains-mono.txt",
     "assets/font-license-sofia-sans-extra-condensed.txt",
@@ -46,6 +50,9 @@ MANIFEST = "assets/maps/category-scenes.json"
 SOURCE_NAMES = ("weather", "water-points", "map-temperature")
 MAX_AGE = timedelta(seconds=3680)
 UTC = timezone.utc
+HEAT_RETRY_DELAYS = (1, 3)
+HEAT_RETRY_HTTP_STATUSES = frozenset((429, 500, 502, 503, 504))
+MAX_RETRY_AFTER_SECONDS = 60
 
 
 def config_snapshot() -> dict:
@@ -84,14 +91,72 @@ def _weather_snapshot() -> dict:
     return store.snapshot()
 
 
-def _heat_snapshot(web_root: Path) -> dict:
+def _heat_retry_delay(error: Exception, attempt: int) -> float | None:
+    if attempt > len(HEAT_RETRY_DELAYS):
+        return None
+    delay = HEAT_RETRY_DELAYS[attempt - 1]
+    if isinstance(error, HTTPError):
+        if error.code not in HEAT_RETRY_HTTP_STATUSES:
+            return None
+        retry_after = error.headers.get("Retry-After") if error.headers else None
+        if retry_after:
+            try:
+                value = retry_after.strip()
+                if value.isascii() and value.isdigit():
+                    digits = value.lstrip("0")
+                    seconds = (MAX_RETRY_AFTER_SECONDS + 1) if len(digits) > 2 else int(digits or "0")
+                else:
+                    deadline = parsedate_to_datetime(value)
+                    if deadline.tzinfo is None:
+                        deadline = deadline.replace(tzinfo=UTC)
+                    seconds = max(0, (deadline - _utc_now()).total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                pass  # A malformed header does not replace the bounded backoff.
+            else:
+                if seconds > MAX_RETRY_AFTER_SECONDS:
+                    logging.warning("Map temperature Retry-After exceeds %ds; deferring to a later build",
+                                    MAX_RETRY_AFTER_SECONDS)
+                    return None
+                delay = max(delay, seconds)
+    elif not isinstance(error, (URLError, TimeoutError, ConnectionError)):
+        return None
+    return delay
+
+
+def _heat_error_label(error: Exception) -> str:
+    # Exception messages, URLs and response bodies can contain provider details.
+    if isinstance(error, HTTPError):
+        return f"HTTPError HTTP {error.code:d}"
+    if isinstance(error, URLError):
+        return f"URLError reason={type(error.reason).__name__}"
+    return type(error).__name__
+
+
+def _heat_snapshot(web_root: Path, *, sleep=None) -> dict:
+    if sleep is None:
+        sleep = time.sleep
     try:
         store = heat_service.HeatStore(web_root / "assets/maps/water-alignment.json")
-        store.refresh()
-        return store.snapshot()
+        for attempt in range(1, len(HEAT_RETRY_DELAYS) + 2):
+            try:
+                store.refresh()
+            except Exception as error:
+                delay = _heat_retry_delay(error, attempt)
+                label = _heat_error_label(error)
+                if isinstance(error, HTTPError):
+                    error.close()
+                if delay is None:
+                    logging.warning("Map temperature refresh failed on attempt %d/3 (%s); no further retry in this build",
+                                    attempt, label)
+                    return unavailable_heat()
+                logging.warning("Map temperature refresh failed on attempt %d/3 (%s); retrying in %.1fs",
+                                attempt, label, delay)
+                sleep(delay)
+            else:
+                return store.snapshot()
     except Exception as error:
-        logging.warning("Map temperature refresh failed (%s)", type(error).__name__)
-        return unavailable_heat()
+        logging.warning("Map temperature refresh failed (%s)", _heat_error_label(error))
+    return unavailable_heat()
 
 
 def _water_snapshot(web_root: Path) -> dict:
@@ -328,9 +393,7 @@ def _load_frozen(path: Path) -> tuple[str, dict]:
     return _validate_frozen(snapshot)
 
 
-def _version_frozen_assets(html: str, stamp: str) -> str:
-    version = "frozen-" + _timestamp(stamp, "capture").strftime("%Y%m%dT%H%M%SZ")
-
+def _version_assets(html: str, version: str) -> str:
     def replace(match):
         url = urlsplit(match.group("url"))
         path = url.path.removeprefix("./")
@@ -342,7 +405,11 @@ def _version_frozen_assets(html: str, stamp: str) -> str:
     return re.sub(r'(?P<attribute>\b(?:src|href)\s*=\s*)(?P<quote>["\x27])(?P<url>[^"\x27]*)(?P=quote)', replace, html)
 
 
-def _read_assets(web_root: Path, *, frozen_at: str | None = None) -> dict[str, bytes]:
+def _version_frozen_assets(html: str, stamp: str) -> str:
+    return _version_assets(html, "frozen-" + _timestamp(stamp, "capture").strftime("%Y%m%dT%H%M%SZ"))
+
+
+def _read_assets(web_root: Path, *, frozen_at: str | None = None, model_backup: bool = False) -> dict[str, bytes]:
     if web_root.is_symlink():
         raise ValueError("The browser source directory must not be a symlink")
     web_root = web_root.resolve()
@@ -363,6 +430,13 @@ def _read_assets(web_root: Path, *, frozen_at: str | None = None) -> dict[str, b
     if frozen_at:
         marker += f' data-frozen-at="{frozen_at}"'
         html = _version_frozen_assets(html, frozen_at)
+    elif model_backup:
+        marker += ' data-model-backup="true"'
+        digest = hashlib.sha256()
+        for name in PUBLIC_WEB_FILES:
+            if name.endswith((".js", ".css")):
+                digest.update(name.encode("utf-8") + b"\0" + assets[name])
+        html = _version_assets(html, "live-" + digest.hexdigest()[:16])
     assets["index.html"] = html.replace('<html lang="en">', marker + ">", 1).encode("utf-8")
     manifest = json.loads(assets[MANIFEST])
     water_scenes = [scene for scene in manifest["scenes"] if scene["id"] == "points_eau"]
@@ -400,7 +474,7 @@ def build(output: Path, *, web_root: Path | None = None, offline: bool = False,
     if frozen is not None and offline:
         raise ValueError("Choose a frozen capture or an offline live build")
     frozen_at, payloads = _load_frozen(frozen) if frozen is not None else (None, None)
-    assets = _read_assets(web_root, frozen_at=frozen_at)
+    assets = _read_assets(web_root, frozen_at=frozen_at, model_backup=frozen is None and not offline)
     expected = set(assets) | {f"api/{name}.json" for name in API_NAMES} | {".nojekyll"}
     output = _validate_output(Path(output), web_root, expected)
     if payloads is None:

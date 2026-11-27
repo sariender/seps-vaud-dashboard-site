@@ -33,6 +33,7 @@ Portrait dashboard for Lausanne and Ouchy, designed for a 57 × 96.5 cm screen.
 - Open-Meteo supplies a **0.01° (about 1 km) forecast grid**. New ICON CH1 model runs are issued every **3 hours**. [Resolution and update frequency](https://open-meteo.com/en/docs/meteoswiss-api).
 - Select the nearest forecast grid cells (`cell_selection=nearest`), with elevation downscaling disabled (`elevation=nan`). [API parameters](https://open-meteo.com/en/docs).
 - Linearly interpolate these ICON CH1 temperatures across the illustration with a **50% land tint**. Colours represent interpolated model forecasts at about 1 km resolution. Thermometer colours and Celsius labels use the same local temperature scale.
+- If published map data is unavailable or expired, the live browser can request the same Open-Meteo model directly. Cache successful results for one hour; retry failures at most once a minute. Frozen and offline previews do not use this backup.
 
 ## Nearby places
 

@@ -77,7 +77,7 @@ function payload() {
 }
 
 async function start({ config = frozenConfig, data = payload(), frozenAt = FROZEN_AT,
-  now = CAPTURED, delivery = "static" } = {}) {
+  now = CAPTURED, delivery = "static", modelBackup, backup, primaryError = false } = {}) {
   const elements = new Map();
   const byId = id => {
     if (!elements.has(id)) elements.set(id, new Element());
@@ -87,7 +87,7 @@ async function start({ config = frozenConfig, data = payload(), frozenAt = FROZE
   const clock = { now };
   const context = {
     URL, Date: class extends Date { static now() { return clock.now; } },
-    document: { baseURI: "https://example.com/dashboard/", documentElement: { dataset: { delivery, frozenAt } },
+    document: { baseURI: "https://example.com/dashboard/", documentElement: { dataset: { delivery, frozenAt, modelBackup } },
       getElementById: byId, createElement: name => new Element(name), createElementNS: (_ns, name) => new Element(name),
       querySelector: selector => byId(selector), importNode: node => node,
       addEventListener: (...args) => listeners.push(args) },
@@ -100,6 +100,7 @@ async function start({ config = frozenConfig, data = payload(), frozenAt = FROZE
     fetch: async url => {
       const pathname = new URL(url, "https://example.com/dashboard/").pathname;
       requests.push(pathname);
+      if (primaryError && pathname.endsWith("map-temperature.json")) throw new Error("Published snapshot unavailable");
       const value = pathname.endsWith("config.json") ? config
         : pathname.endsWith("map-temperature.json") ? data : {};
       return { ok: true, json: async () => value, text: async () => "<svg />" };
@@ -107,6 +108,7 @@ async function start({ config = frozenConfig, data = payload(), frozenAt = FROZE
     MapTemperatureField: { buildTexture: () => ({ dataUrl: "data:image/png;base64,fixture", supportedPixels: 100,
       scale: { min_c: 7, max_c: 9, stops: [{ value_c: 7, color: "#00aaaa" }, { value_c: 9, color: "#ffaa00" }] } }) },
   };
+  if (backup) context.ModelTemperatureBackup = { fetch: backup };
   context.window = context;
   const sandbox = vm.createContext(context);
   for (const [name, source] of scripts) vm.runInContext(source, sandbox, { filename: name });
@@ -159,4 +161,44 @@ test("a frozen stamp cannot keep data valid if it was already expired at capture
   assert.equal(page.byId("map-temperature-scale").hidden, true);
   assert.equal(page.condition().condition, null);
   assert.equal(page.timeouts.length + page.intervals.length, 0);
+});
+
+test("live static maps recover unavailable, expired or failed published data through the bounded backup", async () => {
+  const cases = [
+    { data: { mode: "live", status: "unavailable" } },
+    { data: { ...payload(), valid_until: "2026-11-20T15:19:30Z" } },
+    { primaryError: true },
+    { data: { ...payload(), unit: "K" } },
+  ];
+  for (const failure of cases) {
+    let calls = 0;
+    const page = await start({ frozenAt: null, modelBackup: "true", ...failure,
+      backup: async () => { calls++; return payload(); } });
+    assert.equal(calls, 1);
+    assert.equal(page.state().status, "live", JSON.stringify(page.state()));
+    assert.equal(page.condition().condition.weather_code, 63);
+    assert.equal(page.byId("map-temperature-scale").hidden, false);
+  }
+});
+
+test("fresh published data, frozen views and local servers never trigger browser model requests", async () => {
+  for (const options of [
+    { frozenAt: null },
+    { frozenAt: FROZEN_AT },
+    { frozenAt: null, delivery: "dynamic" },
+    { frozenAt: null, modelBackup: undefined, data: { status: "unavailable" } },
+    { frozenAt: null, data: { status: "disabled" } },
+  ]) {
+    let calls = 0;
+    await start({ modelBackup: "true", ...options, backup: async () => { calls++; return payload(); } });
+    assert.equal(calls, 0, JSON.stringify(options));
+  }
+});
+
+test("a failed browser backup cannot display invented temperatures", async () => {
+  const page = await start({ frozenAt: null, modelBackup: "true", data: { status: "unavailable" },
+    backup: async () => { throw new Error("Provider unavailable"); } });
+  assert.equal(page.state().status, "unavailable");
+  assert.equal(page.byId("map-temperature-scale").hidden, true);
+  assert.equal(page.condition().condition, null);
 });
