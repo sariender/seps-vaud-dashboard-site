@@ -16,9 +16,9 @@ Portrait dashboard for Lausanne and Ouchy, designed for a 57 × 96.5 cm screen.
 
 ## WBGT and advice
 
-- Calculate outdoor WBGT from Pully temperature, humidity, wind, solar radiation and pressure using [Liljegren et al. (2008)](https://doi.org/10.1080/15459620802310770), implemented in [`lwbgt` 1.2.1](https://github.com/zyf0717/lwbgt).
+- Calculate outdoor WBGT from Pully temperature, humidity, wind, solar radiation and pressure using [Liljegren et al. (2008)](https://doi.org/10.1080/15459620802310770), implemented on the server by [Python `lwbgt` 1.2.1](https://github.com/zyf0717/lwbgt).
 - Settings: 10-minute averaging and 10 m wind; fixed assumptions `urban=1` and `vertical_temperature_difference_c=1`. [Input assumptions](https://github.com/zyf0717/lwbgt#input-assumptions).
-- Browser backup: the same `lwbgt` 1.2.1 C kernel, compiled to WebAssembly with those settings. [Source, licences and build instructions](third_party/lwbgt/README.md).
+- Browser backup: [npm `lwbgt` 1.6.0](https://www.npmjs.com/package/lwbgt/v/1.6.0) runs the v1 WebAssembly kernel with the same settings. [Rebuild instructions](deploy/github-pages/README.md#browser-wbgt-bundle) · [Licences](web/assets/lwbgt-license.txt).
 - Recalculate after each successful weather fetch. The **−6°C to 33°C** gauge range is a display choice; classify the calculated WBGT before rounding.
 - Thresholds follow the **Japan Sports Association's 2019 exercise guidance**, reproduced by [Japan's Ministry of the Environment](https://www.wbgt.env.go.jp/en/wbgt.php):
   - **Low:** WBGT < 21°C.

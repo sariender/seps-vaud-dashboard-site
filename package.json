@@ -1,0 +1,13 @@
+{
+  "name": "seps-vaud-dashboard-site",
+  "private": true,
+  "scripts": {
+    "build:wbgt": "node scripts/build_wbgt_browser.mjs"
+  },
+  "dependencies": {
+    "lwbgt": "1.6.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
